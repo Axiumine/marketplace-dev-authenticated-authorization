@@ -30,7 +30,8 @@ jobs:
     # The organisation's `app1` runner (labels `app1`, `codeql`) for this repository's own events.
     # A pull request from a fork runs on a GitHub-hosted runner, so fork code never reaches it.
     # Replaces the [self-hosted, Linux, X64] list of ADR-061.
-    runs-on: ${{ github.event.pull_request.head.repo.fork && fromJSON('["ubuntu-latest"]') || fromJSON('["app1","codeql"]') }}
+    # Dependabot pull requests run on the CI runners outside the LAN (label dependabot-ci).
+    runs-on: ${{ github.event.pull_request.head.repo.fork && fromJSON('["ubuntu-latest"]') || github.event.pull_request.user.login == 'dependabot[bot]' && 'dependabot-ci' || fromJSON('["app1","codeql"]') }}
     permissions:
       security-events: write
       contents: read
