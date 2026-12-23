@@ -9,7 +9,7 @@ Tier/concern split, port table, terminology, auth model live there. Not here.
 | Need | File |
 |---|---|
 | what this svc is, what code still lives here and why | [`README.md`](./README.md) |
-| hook internals, gate order, node selection, why the mutation gate is hook-only | [`REPO.md`](./REPO.md) |
+| hook internals, gate order, node selection, why the mutation gate is CI-only | [`REPO.md`](./REPO.md) |
 | why the three authz svcs stay three | parent [`docs/decisions/authorization-service-consolidation.md`](https://github.com/Axiumine/fullstack-marketplace-blueprint/blob/main/docs/decisions/authorization-service-consolidation.md) |
 
 Business queries → `marketplace-dev-authenticated-resource` (4026). Logout →
@@ -17,12 +17,10 @@ Business queries → `marketplace-dev-authenticated-resource` (4026). Logout →
 
 ## ⚠️ NEVER run the mutation gate by hand
 
-`yarn test:mutation` is **hook-only** — `pre-push` calls it, nothing else does: not to check a change,
-not before a commit, not on one file, not to confirm a survivor is fixed. Never `npx stryker run`
+`yarn test:mutation` is **CI-only** — `.github/workflows/gates.yml` runs it, no git hook does: not to check a
+change, not before a commit, not on one file, not to confirm a survivor is fixed. Never `npx stryker run`
 either. To reproduce a survivor, apply the mutant by hand in the source and run `yarn test` instead —
 seconds, and it names the tests that should have failed. Why: [`REPO.md`](./REPO.md).
-⚠️ Since ADR-055 the script has a second caller, `.github/workflows/gates.yml`, which runs it on
-every pull request — two callers, both automated, and a hand is neither.
 
 ## ⚠️ Decided, not re-openable
 
@@ -37,12 +35,13 @@ decision the user has already taken, against. Survey and rejected alternatives:
 - Merged → delete branch: `git branch -d <slug>`. `-d` only. `-D` never.
 - **Push-on-request:** no `git push` unless the user asked for it in that message.
 - **Never lower a coverage or mutation threshold, and never remove a gate.** Threshold miss → write the
-  missing test. Bypasses (`SKIP_QODANA=1`, `--no-verify`) are gate removals: use only when the user says so.
+  missing test. Bypasses (`--no-verify`) are gate removals: use only when the user says so.
 - Two spaces, not tabs (`useTabs: false`, `tabWidth: 2`). prettier alone enforces it — the shared eslint tab-indent rule is switched off in `eslint.config.js`.
 - `osv-scanner.toml` ignores GHSA-vfj7-8cjw-p6xm (`braces`, dev toolchain only) until 2027-01-15 under ADR-057. The entry expires on purpose and the Scorecard Vulnerabilities check fails again after it — that failure is the review. Delete the entry once a patched `braces` exists.
 - English only — identifiers, comments, fixtures. No exception.
 
 ## Gates
 
-commit → secret guard, lint, types, coverage, Qodana. push → same + semgrep (SAST) + trivy (dependency
-advisories) + mutation. All blocking. Why: [`REPO.md`](./REPO.md).
+commit → main-branch and secret guards, eslint + prettier on the staged files, `yarn typecheck`. push →
+`yarn typecheck`. CI (`gates.yml`) → semgrep, trivy, lint, types, coverage, mutation; Qodana on a `v*` tag. Why:
+[`REPO.md`](./REPO.md).
