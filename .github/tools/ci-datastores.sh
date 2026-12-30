@@ -97,13 +97,15 @@ if $mongo; then
 	owner_password="$value"
 	new_password
 	rw_password="$value"
-	mongo_eval "
+	# The passwords go in through the environment: as part of --eval they would show in the process list of the host.
+	CI_ROOT_PWD="$root_password" CI_OWNER_PWD="$owner_password" CI_RW_PWD="$rw_password" \
+		docker exec -e CI_ROOT_PWD -e CI_OWNER_PWD -e CI_RW_PWD "$prefix-mongo" mongosh --quiet --eval "
 		const admin = db.getSiblingDB('admin')
-		admin.createUser({ user: 'ciRoot', pwd: '$root_password', roles: [{ role: 'root', db: 'admin' }] })
-		admin.auth('ciRoot', '$root_password')
+		admin.createUser({ user: 'ciRoot', pwd: process.env.CI_ROOT_PWD, roles: [{ role: 'root', db: 'admin' }] })
+		admin.auth('ciRoot', process.env.CI_ROOT_PWD)
 		const target = db.getSiblingDB('$name')
-		target.createUser({ user: 'ciOwner', pwd: '$owner_password', roles: [{ role: 'dbOwner', db: '$name' }] })
-		target.createUser({ user: 'ciRw', pwd: '$rw_password', roles: [{ role: 'readWrite', db: '$name' }] })
+		target.createUser({ user: 'ciOwner', pwd: process.env.CI_OWNER_PWD, roles: [{ role: 'dbOwner', db: '$name' }] })
+		target.createUser({ user: 'ciRw', pwd: process.env.CI_RW_PWD, roles: [{ role: 'readWrite', db: '$name' }] })
 	" > /dev/null
 
 	# directConnection: the one member announces its port inside the container, not the published one.
@@ -124,17 +126,18 @@ new_password
 admin_password="$value"
 for attempt in $(seq 1 10); do
 	base=$((12000 + (RANDOM % 99) * 10))
-	docker run -d --name "$prefix-redis" \
+	# The password goes in through the environment: an argument would stay in the process list of the host for the whole job.
+	REDIS_ADMIN_PASSWORD="$admin_password" docker run -d --name "$prefix-redis" -e REDIS_ADMIN_PASSWORD \
 		-p "127.0.0.1:$((base + 1)):$((base + 1))" -p "127.0.0.1:$((base + 2)):$((base + 2))" -p "127.0.0.1:$((base + 3)):$((base + 3))" \
 		"$REDIS_IMAGE" sh -c '
 			for i in 1 2 3; do
 				port=$(($0 + i))
 				redis-server --port "$port" --bind 0.0.0.0 --protected-mode no --cluster-enabled yes --cluster-announce-ip 127.0.0.1 \
 					--cluster-config-file "/data/nodes-$port.conf" --cluster-node-timeout 5000 --appendonly no --save "" \
-					--requirepass "$1" --masterauth "$1" &
+					--requirepass "$REDIS_ADMIN_PASSWORD" --masterauth "$REDIS_ADMIN_PASSWORD" &
 			done
 			wait
-		' "$base" "$admin_password" > /dev/null && break
+		' "$base" > /dev/null && break
 	docker rm -f "$prefix-redis" > /dev/null 2>&1 || true
 	if [ "$attempt" = 10 ]; then
 		echo 'ci-datastores: Redis did not start on any ports' >&2
@@ -143,7 +146,7 @@ for attempt in $(seq 1 10); do
 done
 
 redis_admin() {
-	docker exec -e REDISCLI_AUTH="$admin_password" "$prefix-redis" redis-cli -p "$@"
+	REDISCLI_AUTH="$admin_password" docker exec -e REDISCLI_AUTH "$prefix-redis" redis-cli -p "$@"
 }
 node_answers() {
 	redis_admin "$1" ping | grep -qx PONG
@@ -154,7 +157,7 @@ cluster_is_ok() {
 for i in 1 2 3; do
 	wait_for "$prefix-redis" "Redis node $i never answered" node_answers "$((base + i))"
 done
-docker exec -e REDISCLI_AUTH="$admin_password" "$prefix-redis" \
+REDISCLI_AUTH="$admin_password" docker exec -e REDISCLI_AUTH "$prefix-redis" \
 	redis-cli --cluster create "127.0.0.1:$((base + 1))" "127.0.0.1:$((base + 2))" "127.0.0.1:$((base + 3))" \
 	--cluster-replicas 0 --cluster-yes > /dev/null
 
@@ -163,7 +166,9 @@ user_password="$value"
 for i in 1 2 3; do
 	wait_for "$prefix-redis" 'the cluster never reached cluster_state:ok' cluster_is_ok "$((base + i))"
 	# ACLs are per node. The keys are held to the namespace the integration suites use.
-	answer="$(redis_admin "$((base + i))" ACL SETUSER itest reset on ">$user_password" '~marketplaceDev:itest:*' '&*' '+@all')"
+	# The password is the last rule and goes in on stdin (-x): as an argument it would show in the process list of the host.
+	answer="$(printf '%s' ">$user_password" | REDISCLI_AUTH="$admin_password" docker exec -i -e REDISCLI_AUTH "$prefix-redis" \
+		redis-cli -p "$((base + i))" -x ACL SETUSER itest reset on '~marketplaceDev:itest:*' '&*' '+@all')"
 	[ "$answer" = OK ] || {
 		echo "ci-datastores: ACL SETUSER failed on node $i" >&2
 		exit 1
